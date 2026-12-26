@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101827">
+<title>AI Auto Clip</title>
+<style>
+:root{color-scheme:dark;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+*{box-sizing:border-box}body{margin:0;background:#0b1220;color:#f4f7fb;padding:18px 14px 40px}
+main{max-width:720px;margin:auto}.brand{font-size:26px;font-weight:800;margin:8px 0 4px}.sub{color:#aab7c9;font-size:14px;line-height:1.5}
+.card{background:#151f30;border:1px solid #2a3a52;border-radius:16px;padding:16px;margin:14px 0}
+h2{font-size:17px;margin:0 0 12px}label{display:block;font-size:14px;color:#cbd5e1;margin:12px 0 6px}
+input,select,button{font:inherit}input[type=file],select{width:100%;background:#0c1524;color:#fff;border:1px solid #354760;border-radius:10px;padding:12px}
+input[type=range]{width:100%;accent-color:#69a7ff}
+button{border:0;border-radius:12px;padding:13px 16px;font-weight:700;background:#3279df;color:white;width:100%;margin-top:10px}
+button.secondary{background:#29384d}button:disabled{opacity:.45}
+video{width:100%;max-height:360px;background:#000;border-radius:12px;margin-top:10px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}.small{font-size:12px;color:#9eacc0;line-height:1.45}
+.status{padding:11px;border-radius:10px;background:#0d1b2d;color:#b9d6ff;font-size:13px;line-height:1.5;white-space:pre-wrap}
+.clip{padding:10px;border-bottom:1px solid #2b3b50;font-size:14px}.clip:last-child{border:0}
+a{color:#8fc1ff;word-break:break-all}.hidden{display:none}.pill{display:inline-block;background:#203653;padding:4px 8px;border-radius:20px;font-size:12px;color:#b9d6ff}
+</style>
+</head>
+<body>
+<main>
+<div class="brand">✂️ AI Auto Clip</div>
+<div class="sub">Pemrosesan lokal di iPhone. Video tidak dikirim ke server.</div>
+
+<section class="card">
+<h2>1. Masukkan video</h2>
+<label for="videoFile">Pilih video dari Foto / File iPhone</label>
+<input id="videoFile" type="file" accept="video/*">
+<video id="preview" controls playsinline class="hidden"></video>
+<div id="videoInfo" class="small"></div>
+</section>
+
+<section class="card">
+<h2>2. Pengaturan klip</h2>
+<div class="row">
+<div><label for="clipCount">Jumlah klip</label><select id="clipCount"><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option></select></div>
+<div><label for="clipLength">Maks. durasi</label><select id="clipLength"><option value="30">30 detik</option><option value="45">45 detik</option><option value="60" selected>60 detik</option></select></div>
+</div>
+<label for="ratio">Format hasil</label><select id="ratio"><option value="9:16">Vertikal 9:16</option><option value="original">Ikuti video asli</option></select>
+<p class="small">Pemilihan momen memakai perubahan gambar dan gerakan visual. Ini belum memahami isi adegan seperti AI vision manusia.</p>
+<button id="analyze" disabled>Analisis & cari momen</button>
+<div id="analysisStatus" class="status" style="margin-top:10px">Pilih video terlebih dahulu.</div>
+<div id="candidates"></div>
+</section>
+
+<section class="card">
+<h2>3. Tambahkan sound effect (opsional)</h2>
+<label for="sfxFile">Pilih audio / sound effect</label><input id="sfxFile" type="file" accept="audio/*">
+<label for="originalVol">Volume suara asli: <span id="originalVal">100%</span></label><input id="originalVol" type="range" min="0" max="150" value="100">
+<label for="sfxVol">Volume sound effect: <span id="sfxVal">35%</span></label><input id="sfxVol" type="range" min="0" max="150" value="35">
+<p class="small">Sound effect diputar sebagai lapisan audio selama klip. Browser iPhone menentukan dukungan format hasil.</p>
+</section>
+
+<section class="card">
+<h2>4. Buat dan simpan klip</h2>
+<button id="export" disabled>Ekspor semua klip</button>
+<div id="exportStatus" class="status" style="margin-top:10px">Belum ada klip yang siap diekspor.</div>
+<div id="downloads"></div>
+<p class="small">Jika Safari tidak mendukung perekaman MP4 pada perangkat ini, aplikasi akan memberi tahu. Jangan tutup halaman saat ekspor berlangsung. Untuk video panjang, proses dapat memakan waktu.</p>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const video=$('preview');
+let videoURL=null,sfxURL=null,chosen=[],audioCtx=null,sourceNode=null,originalGain=null,sfxGain=null,sfxNode=null;
+const setStatus=(id,msg)=>$(id).textContent=msg;
+$('videoFile').addEventListener('change',()=>{
+ const f=$('videoFile').files[0]; if(!f)return;
+ if(videoURL)URL.revokeObjectURL(videoURL);
+ videoURL=URL.createObjectURL(f);video.src=videoURL;video.classList.remove('hidden');
+ video.onloadedmetadata=()=>{$('videoInfo').textContent=`Durasi: ${Math.floor(video.duration)} detik • Resolusi: ${video.videoWidth} × ${video.videoHeight}`;$('analyze').disabled=false;setStatus('analysisStatus','Video siap dianalisis.');};
+});
+$('sfxFile').addEventListener('change',()=>{const f=$('sfxFile').files[0];if(!f)return;if(sfxURL)URL.revokeObjectURL(sfxURL);sfxURL=URL.createObjectURL(f);});
+$('originalVol').addEventListener('input',e=>$('originalVal').textContent=e.target.value+'%');
+$('sfxVol').addEventListener('input',e=>$('sfxVal').textContent=e.target.value+'%');
+
+function seekTo(t){return new Promise((resolve,reject)=>{const done=()=>{video.removeEventListener('seeked',done);resolve()};video.addEventListener('seeked',done,{once:true});video.currentTime=Math.min(Math.max(0,t),Math.max(0,video.duration-.05));setTimeout(()=>{video.removeEventListener('seeked',done);resolve()},2500);});}
+$('analyze').addEventListener('click',async()=>{
+ $('analyze').disabled=true;$('export').disabled=true;chosen=[];$('candidates').innerHTML='';
+ try{
+  const duration=video.duration,limit=Number($('clipLength').value),count=Number($('clipCount').value);
+  if(!Number.isFinite(duration)||duration<3)throw Error('Video terlalu pendek atau tidak terbaca.');
+  const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true});canvas.width=64;canvas.height=64;
+  const samples=Math.min(180,Math.max(12,Math.floor(duration/1.5))),scores=[];let prev=null;
+  for(let i=0;i<samples;i++){
+   const t=Math.min(duration-.1,(duration*(i+.5))/samples);await seekTo(t);
+   ctx.drawImage(video,0,0,64,64);const d=ctx.getImageData(0,0,64,64).data;let score=0;
+   if(prev){for(let p=0;p<d.length;p+=16)score+=Math.abs(d[p]-prev[p])+Math.abs(d[p+1]-prev[p+1])+Math.abs(d[p+2]-prev[p+2]);score/=((d.length/16)*3*255);}
+   scores.push({t,score});prev=d;
+   setStatus('analysisStatus',`Menganalisis gambar ${i+1} dari ${samples}…`);
+  }
+  const half=Math.min(limit,duration),candidates=[];
+  // Rank windows by accumulated visual change; avoid overlapping picks.
+  const step= Math.max(1,Math.floor(half/8));
+  for(let start=0;start+half<=duration+.01;start+=step){
+   const end=start+half,inside=scores.filter(x=>x.t>=start&&x.t<=end);
+   const score=inside.length?inside.reduce((a,b)=>a+b.score,0)/inside.length:0;
+   candidates.push({start,end,score});
+  }
+  candidates.sort((a,b)=>b.score-a.score);
+  for(const c of candidates){if(chosen.length>=count)break;if(chosen.every(x=>c.end<=x.start+3||c.start>=x.end-3))chosen.push(c);}
+  chosen.sort((a,b)=>a.start-b.start);
+  if(!chosen.length)throw Error('Tidak berhasil menemukan rentang klip.');
+  $('candidates').innerHTML='<div class="small" style="margin-top:12px">Kandidat klip (centang untuk memilih):</div>'+chosen.map((c,i)=>`<label class="clip"><input type="checkbox" class="pick" data-i="${i}" checked> Klip ${i+1}: ${fmt(c.start)} – ${fmt(c.end)} <span class="pill">skor ${c.score.toFixed(3)}</span></label>`).join('');
+  $('export').disabled=false;setStatus('analysisStatus',`Selesai. Ditemukan ${chosen.length} kandidat. Anda bisa menghapus centang pada klip yang tidak diinginkan.`);
+ }catch(e){setStatus('analysisStatus','Gagal: '+e.message);}
+ finally{$('analyze').disabled=false;}
+});
+function fmt(s){return `${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;}
+function supportedMime(){
+ const types=['video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm'];
+ for(const t of types){if(window.MediaRecorder&&MediaRecorder.isTypeSupported(t))return t;}
+ return '';
+}
+async function setupAudio(){
+ const AC=window.AudioContext||window.webkitAudioContext;if(!AC)throw Error('Audio mixing tidak didukung Safari ini.');
+ if(!audioCtx){
+  audioCtx=new AC();sourceNode=audioCtx.createMediaElementSource(video);
+  originalGain=audioCtx.createGain();sfxGain=audioCtx.createGain();
+  sourceNode.connect(originalGain);originalGain.connect(audioCtx.destination);
+  const mix=audioCtx.createMediaStreamDestination();originalGain.connect(mix);sfxGain.connect(mix);
+  video._mixStream=mix.stream;
+ }
+ await audioCtx.resume();
+ originalGain.gain.value=Number($('originalVol').value)/100;
+ sfxGain.gain.value=Number($('sfxVol').value)/100;
+ if(sfxURL){if(sfxNode){try{sfxNode.stop()}catch(e){}}
+  const a=new Audio(sfxURL);a.loop=true;a.crossOrigin='anonymous';
+  sfxNode=audioCtx.createMediaElementSource(a);sfxNode.connect(sfxGain);video._sfxAudio=a;
+ }else if(video._sfxAudio){video._sfxAudio.pause();}
+}
+async function recordOne(c,index,mime){
+ const ratio=$('ratio').value,canvas=document.createElement('canvas');
+ let w,h;if(ratio==='9:16'){w=720;h=1280;}else{w=video.videoWidth;h=video.videoHeight;}
+ canvas.width=w;canvas.height=h;const cx=canvas.getContext('2d');
+ const draw=()=>{if(video.readyState>=2){cx.fillStyle='#000';cx.fillRect(0,0,w,h);
+  if(ratio==='9:16'){const scale=Math.max(w/video.videoWidth,h/video.videoHeight),sw=w/scale,sh=h/scale,sx=(video.videoWidth-sw)/2,sy=(video.videoHeight-sh)/2;cx.drawImage(video,sx,sy,sw,sh,0,0,w,h);}
+  else cx.drawImage(video,0,0,w,h);
+ }if(!video.paused&&!video.ended)requestAnimationFrame(draw);};
+ const vstream=canvas.captureStream(30),tracks=[...vstream.getVideoTracks(),...video._mixStream.getAudioTracks()],stream=new MediaStream(tracks);
+ const options=mime?{mimeType:mime}:undefined,rec=new MediaRecorder(stream,options),chunks=[];
+ rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
+ const stopped=new Promise((resolve,reject)=>{rec.onstop=resolve;rec.onerror=()=>reject(Error('Perekaman klip gagal.'));});
+ await seekTo(c.start);await setupAudio();
+ if(video._sfxAudio){video._sfxAudio.currentTime=0;video._sfxAudio.play().catch(()=>{});}
+ video.muted=false;video.volume=1;video.currentTime=c.start;draw();rec.start(1000);
+ await video.play();
+ await new Promise(resolve=>{const check=()=>{if(video.currentTime>=c.end||video.ended){video.pause();resolve();}else setTimeout(check,100);};check();});
+ rec.stop();await stopped;if(video._sfxAudio)video._sfxAudio.pause();
+ vstream.getTracks().forEach(t=>t.stop());
+ const ext=mime.includes('mp4')?'mp4':'webm';
+ return {blob:new Blob(chunks,{type:mime||'video/mp4'}),ext};
+}
+$('export').addEventListener('click',async()=>{
+ const selected=[...document.querySelectorAll('.pick:checked')].map(x=>chosen[Number(x.dataset.i)]);
+ if(!selected.length){setStatus('exportStatus','Pilih minimal satu klip.');return;}
+ const mime=supportedMime();if(!mime){setStatus('exportStatus','Safari pada perangkat ini tidak melaporkan dukungan MediaRecorder untuk MP4/WebM. Ekspor belum dapat dilakukan di browser ini.');return;}
+ $('export').disabled=true;$('downloads').innerHTML='';
+ try{
+  await setupAudio();
+  for(let i=0;i<selected.length;i++){
+   setStatus('exportStatus',`Mengekspor klip ${i+1} dari ${selected.length}. Jangan tutup aplikasi…`);
+   const result=await recordOne(selected[i],i,mime),url=URL.createObjectURL(result.blob),a=document.createElement('a');
+   a.href=url;a.download=`AI_Auto_Clip_${String(i+1).padStart(2,'0')}.${result.ext}`;a.textContent=`Simpan Klip ${i+1} (${result.ext.toUpperCase()})`;
+   a.style.display='block';a.style.padding='12px 0';$('downloads').appendChild(a);
+  }
+  setStatus('exportStatus','Selesai! Tekan setiap tautan Simpan Klip untuk menyimpan hasil ke File iPhone.');
+ }catch(e){setStatus('exportStatus','Ekspor gagal: '+e.message+'. Coba video yang lebih pendek atau kecil.');}
+ finally{$('export').disabled=false;}
+});
+</script>
+</body></html>
